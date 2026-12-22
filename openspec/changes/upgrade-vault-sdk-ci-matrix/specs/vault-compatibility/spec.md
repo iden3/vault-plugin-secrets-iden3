@@ -44,7 +44,7 @@ except the `move` refusals that the `key-management` spec defines.
 
 #### Scenario: Key lifecycle on each version
 - **GIVEN** the plugin is registered and mounted on Vault 1.18.0 or Vault 2.2.3
-- **WHEN** a client creates a key, reads it, signs data with it, moves it to a different key and deletes it
+- **WHEN** a client creates a key, reads it, signs data with it, moves it to a free, canonical destination key and deletes it
 - **THEN** every call succeeds and returns the same fields as on the previous release
 
 #### Scenario: Import on each version

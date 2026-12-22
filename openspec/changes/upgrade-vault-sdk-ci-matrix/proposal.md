@@ -32,6 +32,9 @@ versions it supports, and CI tests against only one old Vault (1.18.0).
   changes nothing, when the destination is the same key as the source,
   already holds a key ("key already exists"), or is not a canonical key
   (empty, a leading or trailing `/`, `//`, or a `.` or `..` segment).
+- Fix a pre-existing import gap. **BREAKING**: `import` of an `ed25519` key
+  whose public half does not match its seed now fails; before, it stored
+  the key and reported the wrong `public_key`.
 - Fix a pre-existing race: concurrent requests that change the same key
   (`move`, `new`, `import`, `keys` write and delete) could overwrite or
   delete a key another request had just stored. Mutating requests now run
@@ -49,7 +52,8 @@ versions it supports, and CI tests against only one old Vault (1.18.0).
 
 - `key-management`: how the plugin creates, imports, stores, moves and
   deletes keys, and which requests it refuses. This change adds the `move`
-  destination rules, per-key serialization of mutating requests and the
+  destination rules, the Ed25519 import check, per-key serialization of
+  mutating requests and the
   README breaking-changes list.
 
 ### Modified Capabilities

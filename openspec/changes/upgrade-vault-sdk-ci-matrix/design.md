@@ -35,7 +35,10 @@ See proposal.md for the motivation. Facts found before writing this design:
   regression tests and the concurrency unit test.
 
 - Changes to plugin code, paths or storage format, other than the `move`
-  destination checks and per-key locking of mutating handlers.
+  destination checks, per-key locking of mutating handlers, the Ed25519
+  import check, and the
+  `backendHelp` text correction (decision 12: Vault encrypts stored
+  entries, but the plugin handles plaintext private keys).
 - Testing every Vault minor version between 1.18.0 and 2.2.3.
 - Upgrading GitHub Actions (`actions/checkout`, `setup-go`, `cache`,
   `goreleaser-action`) or the `ubuntu-22.04` runner.
@@ -125,12 +128,17 @@ on a path-normalizing storage backend).
 
 After the prefix strip and before any write, `handleMove` checks, in order:
 
-1. The destination key is canonical: non-empty, `path.Clean(dest) == dest`,
-   no leading `/`, and no `..` segment. `path.Clean` already rejects `//`,
-   `.` segments and a trailing `/` this way.
+1. The destination key is canonical: split on `/`, every segment is
+   non-empty and is neither `.` nor `..`. This refuses an empty key, a
+   leading or trailing `/`, `//`, and any `.` or `..` segment, a bare `.`
+   included (`path.Clean(".")` is `.`, so a `path.Clean` comparison alone
+   would let it through).
 2. The destination differs from the source key (plain string compare; the
    source comes from the route and is already canonical).
-3. No entry exists at the destination (`Storage.Get`).
+3. No entry exists at the destination (`Storage.Get`). If an entry exists
+   and its bytes equal the source entry's bytes, the request is a retry of
+   a move whose source delete failed: skip the write, delete the source
+   and return success. Any other entry at the destination is refused.
 
 Each failure returns `logical.ErrorResponse` (HTTP 400), the same kind of
 refusal `new` and `import` use for an existing key; check 3 uses their
@@ -145,6 +153,16 @@ Unit tests call the backend's `move` path with `logical.TestBackendConfig`,
 in-memory storage and a request whose `MountPoint` is set, so they run in
 `go test ./...` without a Vault server and fail on the old code. The
 integration tests cover the same cases on both Vault versions.
+
+### Validate Ed25519 import against its seed
+
+`normalizeEd25519Key` checks only that the key is 64 bytes. It will also
+compare the key with `ed25519.NewKeyFromSeed(key.Seed())` and return an
+error when they differ, which `handleImport` already turns into an error
+response ("key check failed: ..."). Random keys from `ed25519.GenerateKey`
+are always consistent, so `new` is unaffected. The import test derives its
+expected `public_key` from the seed, not with `PrivateKey.Public()`, which
+only copies the last 32 bytes.
 
 ### Serialize mutations per key with striped locks
 
@@ -168,11 +186,20 @@ handler is otherwise unchanged. Alternatives: a single global mutex
 transactions (rejected: not every storage backend supports them through
 the plugin `logical.Storage` interface).
 
-A unit test starts many goroutines that move one key to distinct free
-destinations, and many that move distinct keys to one destination, on
-in-memory storage, and checks the scenario outcomes. Without the locks
-it fails (several destinations hold the key, or one key is overwritten);
-it runs under `go test -race`.
+The concurrency unit tests run on a test wrapper around in-memory
+storage that forces the race instead of relying on the scheduler: the
+first request's storage `Get` for the contested key blocks until a second
+request reaches storage for the same key, or until a short timeout
+(about 200 ms). Without the locks the two requests then always overlap
+between read and write, so the test fails on every run; with the locks
+the second request waits at the lock, the timeout releases the first, and
+the test passes. The workloads cover every locked handler, not only
+`move`: concurrent `new` at one path (one success, the rest "key already
+exists"), concurrent `import` at one path, a `keys` metadata write that
+overlaps a `move` of the same key (the source must not come back), a
+`move` onto X that overlaps `new` or `import` at X (not both succeed),
+concurrent moves of one key to distinct destinations, and concurrent
+moves of distinct keys to one destination. They run under `go test -race`.
 
 ### Breaking changes section in README
 
@@ -193,6 +220,11 @@ workflow's matrix comment names README.md, so an editor on either side
 finds the other.
 
 ## Risks / Trade-offs
+
+- [`move` is not atomic: the destination write can succeed and the source
+  delete fail] → The client gets an error and the key is at both paths; a
+  retry of the same move finishes it (check 3, identical bytes), per the
+  user's decision on astra-9.
 
 - [Old Vault + new SDK is not a HashiCorp guarantee] → The 1.18.0 matrix
   job proves it for the lowest declared version on every run.

@@ -18,15 +18,23 @@ fail with an error response and SHALL leave the stored key unchanged.
 - **AND** a read of `<mount>/keys/key2` returns the same `key_type` and `public_key` as before the request
 
 ### Requirement: Move onto an existing key is refused
-A `move` request whose destination already holds a key SHALL fail with
-the error response "key already exists" and SHALL leave both the source
-and the destination key unchanged.
+A `move` request whose destination already holds a different entry than
+the source SHALL fail with the error response "key already exists" and
+SHALL leave both keys unchanged. When the destination holds an entry
+byte-identical to the source (a retry after a move whose source delete
+failed), the request SHALL delete the source and succeed.
 
 #### Scenario: Destination holds another key
 - **GIVEN** keys exist at `<mount>/keys/key1` and `<mount>/keys/key2`
 - **WHEN** a client writes `<mount>/move/key1` with `dest=<mount>/keys/key2`
 - **THEN** the request fails with the error response "key already exists"
 - **AND** reads of `<mount>/keys/key1` and `<mount>/keys/key2` return the same `key_type` and `public_key` as before the request
+
+#### Scenario: Retry after a failed source delete
+- **GIVEN** a previous `move` of `key2` to `key3` wrote `<mount>/keys/key3` and then failed to delete `<mount>/keys/key2`, so both hold the same entry
+- **WHEN** the client retries `<mount>/move/key2` with `dest=<mount>/keys/key3`
+- **THEN** the request succeeds
+- **AND** `<mount>/keys/key3` holds the key and `<mount>/keys/key2` no longer exists
 
 #### Scenario: Destination is free
 - **GIVEN** a key exists at `<mount>/keys/key2` and no key exists at `<mount>/keys/key3`
@@ -49,7 +57,7 @@ SHALL stay unchanged.
 
 #### Scenario: Aliases of the source key
 - **GIVEN** a key exists at `<mount>/keys/key2`
-- **WHEN** a client writes `<mount>/move/key2` with `dest` set to `<mount>/keys//key2` or `<mount>/keys/./key2`
+- **WHEN** a client writes `<mount>/move/key2` with `dest` set to `<mount>/keys//key2`, `<mount>/keys/./key2` or `<mount>/keys/.`
 - **THEN** the request fails with an error response
 - **AND** `<mount>/keys/key2` is still readable with the same `key_type` and `public_key`
 
@@ -58,6 +66,21 @@ SHALL stay unchanged.
 - **WHEN** a client writes `<mount>/move/key2` with `dest=<mount>/keys/`
 - **THEN** the request fails with an error response
 - **AND** `<mount>/keys/key2` is still readable
+
+### Requirement: Inconsistent Ed25519 import is refused
+An `import` of an `ed25519` key whose last 32 bytes are not the public
+key derived from its first 32 bytes (the seed) SHALL fail with an error
+response, and no key SHALL be stored.
+
+#### Scenario: Mismatched public half
+- **GIVEN** no key exists at `<mount>/keys/key6`
+- **WHEN** a client imports to `<mount>/import/key6` an `ed25519` key made of a valid seed followed by an unrelated 32-byte value
+- **THEN** the request fails with an error response
+- **AND** no key exists at `<mount>/keys/key6`
+
+#### Scenario: Consistent key
+- **WHEN** a client imports an `ed25519` key whose last 32 bytes are the public key of its seed
+- **THEN** the request succeeds and `public_key` equals the public key derived from the seed
 
 ### Requirement: Concurrent mutations of one key are serialized
 Requests that change a key (`new`, `import`, a write or delete at `keys`,
@@ -72,6 +95,17 @@ after this request read its state.
 - **THEN** exactly one of `<mount>/keys/key3` and `<mount>/keys/key4` holds the key
 - **AND** `<mount>/keys/key2` no longer exists
 
+#### Scenario: Concurrent creation at one path
+- **GIVEN** no key exists at `<mount>/keys/key5`
+- **WHEN** several clients write `<mount>/new/key5` at the same time
+- **THEN** exactly one request succeeds and every other fails with "key already exists"
+- **AND** `<mount>/keys/key5` holds the key the successful request created
+
+#### Scenario: Metadata write during a move
+- **GIVEN** a key exists at `<mount>/keys/key2` and no key exists at `<mount>/keys/key3`
+- **WHEN** a client writes metadata to `<mount>/keys/key2` while another client moves `key2` to `key3`
+- **THEN** after both requests `<mount>/keys/key3` holds the key and `<mount>/keys/key2` does not exist
+
 #### Scenario: Concurrent moves to one destination
 - **GIVEN** keys exist at `<mount>/keys/key1` and `<mount>/keys/key2` and no key exists at `<mount>/keys/key3`
 - **WHEN** two clients move `key1` and `key2` to `key3` at the same time
@@ -81,9 +115,10 @@ after this request read its state.
 ### Requirement: Breaking changes are listed in README
 README.md SHALL have a section that lists every behavior change since
 release v0.0.9 that can break an existing client or build: each `move`
-refusal above and the Go 1.26 minimum to build from source.
+refusal above, the inconsistent Ed25519 import refusal, and the Go 1.26
+minimum to build from source.
 
 #### Scenario: Reader upgrades from v0.0.9
 - **WHEN** a reader opens the breaking-changes section of README.md
-- **THEN** it lists the same-key, occupied-destination and non-canonical-destination `move` refusals, each with an example request
+- **THEN** it lists the same-key, occupied-destination and non-canonical-destination `move` refusals and the inconsistent Ed25519 import refusal, each with an example request
 - **AND** it states that building from source needs Go 1.26 or later

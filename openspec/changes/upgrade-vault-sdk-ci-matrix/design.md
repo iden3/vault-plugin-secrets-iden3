@@ -32,7 +32,8 @@ See proposal.md for the motivation. Facts found before writing this design:
 **Non-Goals:**
 
 - New tests beyond the `import` integration test, the `move` destination
-  regression tests and the concurrency unit test.
+  regression tests, the concurrency unit tests and the Ed25519 import unit
+  test.
 
 - Changes to plugin code, paths or storage format, other than the `move`
   destination checks, per-key locking of mutating handlers, the Ed25519
@@ -142,15 +143,18 @@ After the prefix strip and before any write, `handleMove` checks, in order:
 
 Each failure returns `logical.ErrorResponse` (HTTP 400), the same kind of
 refusal `new` and `import` use for an existing key; check 3 uses their
-text, "key already exists". Check 3 alone would also refuse a same-key
-move, but check 2 keeps that case explicit and independent of storage.
+text, "key already exists". Check 2 must run before check 3: in a
+same-key move the destination entry is the source entry, so check 3's
+identical-bytes branch would delete the only copy.
 Alternatives: normalize the destination silently (rejected by the user:
 the plugin would store a different key than the client sent), or treat a
 same-key move as a no-op success (rejected: the client would assume the
 source path is now free).
 
-Unit tests call the backend's `move` path with `logical.TestBackendConfig`,
-in-memory storage and a request whose `MountPoint` is set, so they run in
+Unit tests create the backend with `Factory(ctx, logical.TestBackendConfig())`
+(which has no storage) and give each request of a case the same
+separately allocated `*logical.InmemStorage` in `req.Storage`, with
+`MountPoint` set, so they run in
 `go test ./...` without a Vault server and fail on the old code. The
 integration tests cover the same cases on both Vault versions.
 
@@ -186,20 +190,36 @@ handler is otherwise unchanged. Alternatives: a single global mutex
 transactions (rejected: not every storage backend supports them through
 the plugin `logical.Storage` interface).
 
-The concurrency unit tests run on a test wrapper around in-memory
-storage that forces the race instead of relying on the scheduler: the
-first request's storage `Get` for the contested key blocks until a second
-request reaches storage for the same key, or until a short timeout
-(about 200 ms). Without the locks the two requests then always overlap
-between read and write, so the test fails on every run; with the locks
-the second request waits at the lock, the timeout releases the first, and
-the test passes. The workloads cover every locked handler, not only
-`move`: concurrent `new` at one path (one success, the rest "key already
-exists"), concurrent `import` at one path, a `keys` metadata write that
-overlaps a `move` of the same key (the source must not come back), a
-`move` onto X that overlaps `new` or `import` at X (not both succeed),
-concurrent moves of one key to distinct destinations, and concurrent
-moves of distinct keys to one destination. They run under `go test -race`.
+The concurrency unit tests do not race two goroutines and hope they
+overlap. Each test fixes one interleaving: request A runs against a
+storage wrapper that, right after A's underlying `Get` of the contested
+key returns (A has its snapshot), parks A until request B's handler call
+has returned, or until a timeout of about 200 ms. Then A continues.
+
+- Without locks, B always runs to completion between A's read and A's
+  write, so A acts on a stale snapshot on every run, and the test fails
+  every time.
+- With locks, B blocks on the lock A holds, so B cannot return; the
+  timeout releases A, A finishes and releases the lock, then B runs. The
+  test passes every time.
+
+Assertions do not depend on which request wins; they check the responses
+and the final state together:
+
+| A (parked after read) | B (runs in between) | must hold after both |
+|---|---|---|
+| `new` at P | `new` at P | exactly one success, the other "key already exists"; P holds the winner's key |
+| `import` at P | `import` at P | same as above |
+| `move` P→Q | `keys` metadata write at P with a distinct value | if the write succeeded, Q holds its value; if not, it returned "key not found"; P absent |
+| `keys` metadata write at P | `keys` delete at P | if the delete succeeded, P is absent after both |
+| `move` P→X | `new` at X | not both succeed; X holds the key of the one that did |
+| `move` P→Q | `move` P→R | exactly one of Q and R holds the key; P absent |
+| `move` P→X | `move` R→X | one succeeds, the other "key already exists"; the unmoved key is still at its source |
+
+This covers every locked handler (`new`, `import`, `keys` write and
+delete, `move`). The tests run under `go test -race`. This replaces the
+round-3 gate (release on B's arrival at storage), which could still let
+the requests run one after the other.
 
 ### Breaking changes section in README
 
@@ -207,7 +227,9 @@ The repo has no CHANGELOG file; goreleaser builds release notes from
 commit messages. Per the user's decision, README.md gets a
 `## Breaking changes` section, with one subsection per release, starting
 with "Since v0.0.9". It lists each `move` refusal with an example request
-and the error, and the Go 1.26 minimum to build from source. The next
+and the error (and that a byte-identical destination completes a move),
+the inconsistent Ed25519 import refusal, the Go 1.26 minimum to build
+from source, and that macOS release binaries need macOS 13 or later. The next
 release tag is the user's choice, so the heading names the base version,
 not the new one.
 
@@ -229,7 +251,11 @@ finds the other.
 - [Old Vault + new SDK is not a HashiCorp guarantee] → The 1.18.0 matrix
   job proves it for the lowest declared version on every run.
 - [Go 1.26 floor breaks builders on older Go] → Documented in README and
-  marked BREAKING in the proposal. Release binaries are unaffected.
+  marked BREAKING in the proposal. Release binaries are unaffected by the
+  Go floor.
+- [Go 1.27 drops macOS 11 and 12] → Release binaries built with Go 1.27.5
+  need macOS 13 or later (go.dev/doc/go1.27); v0.0.9 was built with Go
+  1.24.6. README Compatibility and Breaking changes say so.
 - [Vault versions between 1.18.0 and 2.2.3 are not tested] → The plugin
   uses only storage, response-wrap and seal-wrap features that exist in
   the whole range; testing both ends is the agreed scope.

@@ -20,12 +20,13 @@ fail with an error response and SHALL leave the stored key unchanged.
 ### Requirement: Move onto an existing key is refused
 A `move` request whose destination already holds a different entry than
 the source SHALL fail with the error response "key already exists" and
-SHALL leave both keys unchanged. When the destination holds an entry
-byte-identical to the source (a retry after a move whose source delete
-failed), the request SHALL delete the source and succeed.
+SHALL leave both keys unchanged. When the destination is a different key
+than the source and holds an entry byte-identical to the source (a retry
+after a move whose source delete failed), the request SHALL delete the
+source and succeed.
 
 #### Scenario: Destination holds another key
-- **GIVEN** keys exist at `<mount>/keys/key1` and `<mount>/keys/key2`
+- **GIVEN** keys with different entries exist at `<mount>/keys/key1` and `<mount>/keys/key2`
 - **WHEN** a client writes `<mount>/move/key1` with `dest=<mount>/keys/key2`
 - **THEN** the request fails with the error response "key already exists"
 - **AND** reads of `<mount>/keys/key1` and `<mount>/keys/key2` return the same `key_type` and `public_key` as before the request
@@ -79,8 +80,9 @@ response, and no key SHALL be stored.
 - **AND** no key exists at `<mount>/keys/key6`
 
 #### Scenario: Consistent key
-- **WHEN** a client imports an `ed25519` key whose last 32 bytes are the public key of its seed
-- **THEN** the request succeeds and `public_key` equals the public key derived from the seed
+- **GIVEN** no key exists at `<mount>/keys/key7`
+- **WHEN** a client imports to `<mount>/import/key7` an `ed25519` key whose last 32 bytes are the public key of its seed, then reads `<mount>/keys/key7`
+- **THEN** the import succeeds and the read returns `public_key` equal to the public key derived from the seed
 
 ### Requirement: Concurrent mutations of one key are serialized
 Requests that change a key (`new`, `import`, a write or delete at `keys`,
@@ -103,11 +105,17 @@ after this request read its state.
 
 #### Scenario: Metadata write during a move
 - **GIVEN** a key exists at `<mount>/keys/key2` and no key exists at `<mount>/keys/key3`
-- **WHEN** a client writes metadata to `<mount>/keys/key2` while another client moves `key2` to `key3`
-- **THEN** after both requests `<mount>/keys/key3` holds the key and `<mount>/keys/key2` does not exist
+- **WHEN** a client writes a distinct metadata value to `<mount>/keys/key2` while another client moves `key2` to `key3`
+- **THEN** after both requests `<mount>/keys/key2` does not exist and `<mount>/keys/key3` holds the key
+- **AND** if the metadata write succeeded, `<mount>/keys/key3` has its value; otherwise the write failed with "key not found"
+
+#### Scenario: Delete during a metadata write
+- **GIVEN** a key exists at `<mount>/keys/key2`
+- **WHEN** a client deletes `<mount>/keys/key2` while another client writes metadata to it
+- **THEN** if the delete succeeded, `<mount>/keys/key2` does not exist after both requests
 
 #### Scenario: Concurrent moves to one destination
-- **GIVEN** keys exist at `<mount>/keys/key1` and `<mount>/keys/key2` and no key exists at `<mount>/keys/key3`
+- **GIVEN** keys with different entries exist at `<mount>/keys/key1` and `<mount>/keys/key2` and no key exists at `<mount>/keys/key3`
 - **WHEN** two clients move `key1` and `key2` to `key3` at the same time
 - **THEN** one move succeeds and the other fails with "key already exists"
 - **AND** the key that was not moved is still at its source path
@@ -115,10 +123,11 @@ after this request read its state.
 ### Requirement: Breaking changes are listed in README
 README.md SHALL have a section that lists every behavior change since
 release v0.0.9 that can break an existing client or build: each `move`
-refusal above, the inconsistent Ed25519 import refusal, and the Go 1.26
-minimum to build from source.
+refusal above, the inconsistent Ed25519 import refusal, the Go 1.26
+minimum to build from source, and the macOS 13 minimum for release
+binaries.
 
 #### Scenario: Reader upgrades from v0.0.9
 - **WHEN** a reader opens the breaking-changes section of README.md
 - **THEN** it lists the same-key, occupied-destination and non-canonical-destination `move` refusals and the inconsistent Ed25519 import refusal, each with an example request
-- **AND** it states that building from source needs Go 1.26 or later
+- **AND** it states that building from source needs Go 1.26 or later and that macOS release binaries need macOS 13 or later

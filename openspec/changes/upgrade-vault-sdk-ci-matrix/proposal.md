@@ -30,8 +30,11 @@ versions it supports, and CI tests against only one old Vault (1.18.0).
 - Fix pre-existing `move` bugs that lose keys while the request reports
   success. **BREAKING**: `move` now fails with an error response, and
   changes nothing, when the destination is the same key as the source,
-  already holds a key ("key already exists"), or is not a canonical key
-  (empty, a leading or trailing `/`, `//`, or a `.` or `..` segment).
+  holds a different entry ("key already exists"), or is not a canonical
+  key (empty, a leading or trailing `/`, `//`, or a `.` or `..` segment).
+  A destination that holds a byte-identical entry (a retry after a failed
+  source delete) completes the move: the source is deleted and the request
+  succeeds.
 - Fix a pre-existing import gap. **BREAKING**: `import` of an `ed25519` key
   whose public half does not match its seed now fails; before, it stored
   the key and reported the wrong `public_key`.
@@ -73,11 +76,14 @@ versions it supports, and CI tests against only one old Vault (1.18.0).
   example uses the
   `bjjkeys` mount like the rest of the examples (it used `bjjsecret4`).
 - Release binaries (goreleaser in `build.yml`) are built with Go 1.27.5.
+  **BREAKING** for macOS: they need macOS 13 or later (Go 1.27 dropped
+  macOS 11 and 12; v0.0.9 was built with Go 1.24.6).
 - Plugin source: `handlers.go` (handlers become `*backend` methods, `move`
-  destination checks, per-key locks) and `factory.go` (registers the
+  destination checks, per-key locks, the seed check in
+  `normalizeEd25519Key`) and `factory.go` (registers the
   methods and creates the lock table; `backendHelp` no longer claims the
   plugin never sees unencrypted key material).
 - Tests: a new integration test for the `import` path, which no test
   covered before, so both CI Vault versions exercise every documented path;
-  regression tests for the `move` destination checks; a concurrency unit
-  test for per-key locking.
+  regression tests for the `move` destination checks; concurrency unit
+  tests for per-key locking; a unit test for the Ed25519 import check.

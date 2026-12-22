@@ -40,7 +40,8 @@ request. A failure against either version SHALL fail the CI run.
 On every supported Vault version, the plugin SHALL register, mount and
 serve the `new`, `import`, `keys`, `private`, `sign` and `move` paths
 with the same request fields and response data as before this change,
-except the `move` refusals that the `key-management` spec defines.
+except the `move` refusals and the inconsistent Ed25519 import refusal
+that the `key-management` spec defines.
 
 #### Scenario: Key lifecycle on each version
 - **GIVEN** the plugin is registered and mounted on Vault 1.18.0 or Vault 2.2.3
@@ -49,7 +50,7 @@ except the `move` refusals that the `key-management` spec defines.
 
 #### Scenario: Import on each version
 - **GIVEN** the plugin is registered and mounted on Vault 1.18.0 or Vault 2.2.3
-- **WHEN** a client imports a known private key of type `babyjubjub`, `ethereum` or `ed25519` through `import`, then reads it through `keys` and `private`
+- **WHEN** a client imports a known, valid private key of type `babyjubjub`, `ethereum` or `ed25519` (for `ed25519`, a seed followed by its own public key) through `import`, then reads it through `keys` and `private`
 - **THEN** both responses have `key_type` equal to the imported type and `public_key` equal to the public key derived from that private key
 - **AND** the `private` response has `private_key` equal to the imported key in lowercase hex
 - **AND** the `keys` response has no `private_key` field

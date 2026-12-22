@@ -25,7 +25,13 @@ versions it supports, and CI tests against only one old Vault (1.18.0).
   sdk v0.26.0 already uses `github.com/moby/moby/api` and
   `github.com/moby/moby/client`, so no direct Docker → moby migration is
   needed in plugin code.
-- No change to the plugin's paths, request fields or responses.
+- Add an integration test for the `import` path, so the tests on both Vault
+  versions cover every path the README documents.
+- Fix a pre-existing bug: a `move` whose destination is the same key as
+  its source wrote the entry and then deleted it, so the key was lost while
+  the request reported success. Such a move now fails with an error
+  response and leaves the key unchanged.
+- No other change to the plugin's paths, request fields or responses.
 
 ## Capabilities
 
@@ -34,6 +40,10 @@ versions it supports, and CI tests against only one old Vault (1.18.0).
 - `vault-compatibility`: which Vault server versions the plugin supports,
   how that support is declared and proved by CI, and the build and
   dependency constraints that come with it.
+
+- `key-management`: how the plugin creates, imports, stores, moves and
+  deletes keys, and which requests it refuses. This change adds only the
+  same-key `move` rule.
 
 ### Modified Capabilities
 
@@ -44,8 +54,15 @@ versions it supports, and CI tests against only one old Vault (1.18.0).
 - `go.mod`, `go.sum`: direct and indirect dependency versions; `go`
   directive 1.24.0 → 1.26.0; `toolchain` line removed.
 - `.github/workflows/build.yml`: `setup-go` version.
-- `.github/workflows/integration_tests.yml`: Go image version and a Vault
-  version matrix.
-- `README.md`: new compatibility section.
+- `.github/workflows/integration_tests.yml`: Go image version, a Vault
+  version matrix, cache key and restore key, `-count=1` on the integration
+  `go test` commands, and fixes for the shellcheck findings `actionlint`
+  reports in its `run:` steps.
+- `README.md`: new compatibility section; the delete example uses the
+  `bjjkeys` mount like the rest of the examples (it used `bjjsecret4`).
 - Release binaries (goreleaser in `build.yml`) are built with Go 1.27.5.
-- Plugin source (`*.go`): no changes expected.
+- Plugin source: `handlers.go` (`handleMove`) only, for the same-key move
+  fix. No other plugin code changes.
+- Tests: a new integration test for the `import` path, which no test
+  covered before, so both CI Vault versions exercise every documented path;
+  a regression test for the same-key move.

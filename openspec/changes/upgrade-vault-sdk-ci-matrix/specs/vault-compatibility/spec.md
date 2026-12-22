@@ -46,13 +46,20 @@ with the same request fields and response data as before this change.
 - **WHEN** a client creates a key, reads it, signs data with it, moves it and deletes it
 - **THEN** every call succeeds and returns the same fields as on the previous release
 
+#### Scenario: Import on each version
+- **GIVEN** the plugin is registered and mounted on Vault 1.18.0 or Vault 2.2.3
+- **WHEN** a client imports a known private key of type `babyjubjub`, `ethereum` or `ed25519` through `import`, then reads it through `keys` and `private`
+- **THEN** `key_type` matches the imported type
+- **AND** `private_key` equals the imported key in lowercase hex
+- **AND** `public_key` equals the public key derived from that private key
+
 ### Requirement: Supported build toolchain
 The plugin SHALL build from source with Go 1.26.0 or later. CI build,
 test and release jobs SHALL use Go 1.27.5. The README SHALL state the
 minimum Go version needed to build.
 
 #### Scenario: Build with the minimum Go
-- **WHEN** a developer runs `go build ./...` with Go 1.26.0 or later
+- **WHEN** a developer runs `go build ./...` with Go 1.26.0
 - **THEN** the build succeeds
 
 #### Scenario: CI toolchain

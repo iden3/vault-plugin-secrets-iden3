@@ -75,7 +75,7 @@ func (b *backend) handleMove(ctx context.Context, req *logical.Request,
 
 	destOut, err := req.Storage.Get(ctx, destKey)
 	if err != nil {
-		return nil, fmt.Errorf("read failed: %v", err)
+		return nil, fmt.Errorf("destination read failed: %v", err)
 	}
 	switch {
 	case destOut == nil:

@@ -34,11 +34,14 @@ Support for the following key types:
   leading or trailing `/`, `//`, or a `.` or `..` segment):
   `vault write bjjkeys/move/key2 dest=bjjkeys/keys/old_keys/` fails with
   `destination key must be a non-empty path with no empty, '.' or '..'
-  segments`. Before, the key was stored under a path that clients could
-  not read back.
+  segments`. Before, depending on the destination and the storage backend,
+  the key ended up under a path that clients could not read back, or was
+  deleted; a destination with a `..` segment already failed.
 * `import` of an `ed25519` key whose last 32 bytes are not the public key
-  of its seed fails with `key check failed: ed25519 public key half does
-  not match the private key seed`. Before, the key was stored and reported
+  of its seed fails:
+  `vault write bjjkeys/import/key6 key_type=ed25519 private_key=<seed hex><other 32 bytes hex>`
+  returns `key check failed: ed25519 public key half does not match the
+  private key seed`. Before, the key was stored and reported
   the wrong `public_key`.
 * Metadata cannot use the reserved names `private_key`, `public_key` and
   `key_type`: `vault write bjjkeys/keys/key2 private_key=...` fails with

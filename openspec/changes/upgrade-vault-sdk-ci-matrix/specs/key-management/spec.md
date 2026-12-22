@@ -20,8 +20,9 @@ fail with an error response and SHALL leave the stored key unchanged.
 ### Requirement: Move onto an existing key is refused
 A `move` request whose destination already holds a different entry than
 the source SHALL fail with the error response "key already exists" and
-SHALL leave both keys unchanged. When the destination is a different key
-than the source and holds an entry byte-identical to the source (a retry
+SHALL leave both keys unchanged. When the destination is canonical (see
+"Move to a non-canonical destination is refused"), is a different key
+than the source, and holds an entry byte-identical to the source (a retry
 after a move whose source delete failed), the request SHALL delete the
 source and succeed.
 
@@ -84,6 +85,33 @@ response, and no key SHALL be stored.
 - **WHEN** a client imports to `<mount>/import/key7` an `ed25519` key whose last 32 bytes are the public key of its seed, then reads `<mount>/keys/key7`
 - **THEN** the import succeeds and the read returns `public_key` equal to the public key derived from the seed
 
+### Requirement: Reserved fields are refused as metadata
+Metadata SHALL NOT use the reserved field names `private_key`,
+`public_key` and `key_type`. A metadata write to `keys` that has any of
+them, a `new` request that has `private_key` or `public_key` beside
+`key_type`, and an `import` request that has `public_key` SHALL fail with
+an error response and store nothing.
+
+#### Scenario: Read-modify-write of private data
+- **GIVEN** a key exists at `<mount>/keys/key8`
+- **WHEN** a client writes to `<mount>/keys/key8` the data it read from `<mount>/private/key8`
+- **THEN** the request fails with an error response
+- **AND** the stored metadata of `key8` is unchanged
+
+#### Scenario: Extra field on new
+- **WHEN** a client writes `<mount>/new/key9` with `key_type=ethereum` and `public_key=abc`
+- **THEN** the request fails with an error response and no key exists at `<mount>/keys/key9`
+
+### Requirement: Public reads never return private key material
+A read of `<mount>/keys/<path>` SHALL NOT return a `private_key` field,
+even when stored metadata contains one from before this change.
+
+#### Scenario: Legacy metadata with private_key
+- **GIVEN** a stored entry whose metadata contains a `private_key` field (written by an earlier release)
+- **WHEN** a client reads `<mount>/keys/<path>`
+- **THEN** the response has no `private_key` field
+- **AND** a read of `<mount>/private/<path>` returns the key's real private key
+
 ### Requirement: Concurrent mutations of one key are serialized
 Requests that change a key (`new`, `import`, a write or delete at `keys`,
 and `move` for both its source and destination) SHALL run one at a time
@@ -123,11 +151,12 @@ after this request read its state.
 ### Requirement: Breaking changes are listed in README
 README.md SHALL have a section that lists every behavior change since
 release v0.0.9 that can break an existing client or build: each `move`
-refusal above, the inconsistent Ed25519 import refusal, the Go 1.26
+refusal above, the inconsistent Ed25519 import refusal, the reserved
+metadata field refusal, the Go 1.26
 minimum to build from source, and the macOS 13 minimum for release
 binaries.
 
 #### Scenario: Reader upgrades from v0.0.9
 - **WHEN** a reader opens the breaking-changes section of README.md
-- **THEN** it lists the same-key, occupied-destination and non-canonical-destination `move` refusals and the inconsistent Ed25519 import refusal, each with an example request
+- **THEN** it lists the same-key, occupied-destination and non-canonical-destination `move` refusals, the inconsistent Ed25519 import refusal and the reserved metadata field refusal, each with an example request
 - **AND** it states that building from source needs Go 1.26 or later and that macOS release binaries need macOS 13 or later

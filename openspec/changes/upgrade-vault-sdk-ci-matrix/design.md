@@ -32,13 +32,13 @@ See proposal.md for the motivation. Facts found before writing this design:
 **Non-Goals:**
 
 - New tests beyond the `import` integration test, the `move` destination
-  regression tests, the concurrency unit tests and the Ed25519 import unit
-  test.
+  regression tests, the concurrency unit tests, the Ed25519 import unit
+  test and the reserved-field unit tests.
 
 - Changes to plugin code, paths or storage format, other than the `move`
   destination checks, per-key locking of mutating handlers, the Ed25519
-  import check, and the
-  `backendHelp` text correction (decision 12: Vault encrypts stored
+  import check, the reserved metadata fields, and the
+  `backendHelp` text correction (Vault encrypts stored
   entries, but the plugin handles plaintext private keys).
 - Testing every Vault minor version between 1.18.0 and 2.2.3.
 - Upgrading GitHub Actions (`actions/checkout`, `setup-go`, `cache`,
@@ -156,7 +156,10 @@ Unit tests create the backend with `Factory(ctx, logical.TestBackendConfig())`
 separately allocated `*logical.InmemStorage` in `req.Storage`, with
 `MountPoint` set, so they run in
 `go test ./...` without a Vault server and fail on the old code. The
-integration tests cover the same cases on both Vault versions.
+integration tests cover a subset on both Vault versions (same key,
+occupied destination, trailing slash, free destination; task 2.6); the
+empty, `//`, `.` and `..` destinations and the failed-delete retry are
+unit tests only.
 
 ### Validate Ed25519 import against its seed
 
@@ -167,6 +170,27 @@ response ("key check failed: ..."). Random keys from `ed25519.GenerateKey`
 are always consistent, so `new` is unaffected. The import test derives its
 expected `public_key` from the seed, not with `PrivateKey.Public()`, which
 only copies the last 32 bytes.
+
+### Reserve key fields in metadata
+
+Metadata comes from three places: the extra fields of `new` and `import`,
+and the whole body of a `keys` write. The read handler starts from the
+stored metadata map and adds `public_key` and `key_type` (and
+`private_key` for `private`), but it never removes a `private_key` that a
+client stored as metadata, so a public read can return private material.
+Two changes, per the user's decision:
+
+- `new`, `import` and `keys` write refuse a reserved name
+  (`private_key`, `public_key`, `key_type`) in metadata with an error
+  response before any write. `new` takes `key_type` and `import` takes
+  `key_type` and `private_key` as their own parameters, so only the
+  remaining names count as metadata there.
+- The public read deletes `private_key` from the metadata map before it
+  builds the response, which also covers entries stored by earlier
+  releases. Stored data is not rewritten.
+
+Alternative: drop reserved fields silently. Rejected by the user: the
+client gets no signal that part of its data was not stored.
 
 ### Serialize mutations per key with striped locks
 
@@ -217,9 +241,7 @@ and the final state together:
 | `move` P→X | `move` R→X | one succeeds, the other "key already exists"; the unmoved key is still at its source |
 
 This covers every locked handler (`new`, `import`, `keys` write and
-delete, `move`). The tests run under `go test -race`. This replaces the
-round-3 gate (release on B's arrival at storage), which could still let
-the requests run one after the other.
+delete, `move`). The tests run under `go test -race`.
 
 ### Breaking changes section in README
 
@@ -228,16 +250,17 @@ commit messages. Per the user's decision, README.md gets a
 `## Breaking changes` section, with one subsection per release, starting
 with "Since v0.0.9". It lists each `move` refusal with an example request
 and the error (and that a byte-identical destination completes a move),
-the inconsistent Ed25519 import refusal, the Go 1.26 minimum to build
-from source, and that macOS release binaries need macOS 13 or later. The next
+the inconsistent Ed25519 import refusal, the reserved metadata field
+refusal, the Go 1.26 minimum to build from source, and that macOS release binaries need macOS 13 or later. The next
 release tag is the user's choice, so the heading names the base version,
 not the new one.
 
 ### README compatibility section
 
 Add a `## Compatibility` section after the key-type list: lowest
-supported Vault 1.18.0, the two versions CI tests against, and Go 1.26 or
-later to build from source. The section names the workflow file, and the
+supported Vault 1.18.0, the two versions CI tests against, Go 1.26 or
+later to build from source, and macOS 13 or later for the macOS release
+binaries. The section names the workflow file, and the
 workflow's matrix comment names README.md, so an editor on either side
 finds the other.
 
@@ -246,14 +269,14 @@ finds the other.
 - [`move` is not atomic: the destination write can succeed and the source
   delete fail] → The client gets an error and the key is at both paths; a
   retry of the same move finishes it (check 3, identical bytes), per the
-  user's decision on astra-9.
+  user's decision.
 
 - [Old Vault + new SDK is not a HashiCorp guarantee] → The 1.18.0 matrix
   job proves it for the lowest declared version on every run.
 - [Go 1.26 floor breaks builders on older Go] → Documented in README and
   marked BREAKING in the proposal. Release binaries are unaffected by the
   Go floor.
-- [Go 1.27 drops macOS 11 and 12] → Release binaries built with Go 1.27.5
+- [Go 1.24.6 → 1.27.5 drops macOS 11 and 12] → Release binaries built with Go 1.27.5
   need macOS 13 or later (go.dev/doc/go1.27); v0.0.9 was built with Go
   1.24.6. README Compatibility and Breaking changes say so.
 - [Vault versions between 1.18.0 and 2.2.3 are not tested] → The plugin

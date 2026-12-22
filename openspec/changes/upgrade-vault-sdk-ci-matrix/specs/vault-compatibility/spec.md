@@ -40,8 +40,9 @@ request. A failure against either version SHALL fail the CI run.
 On every supported Vault version, the plugin SHALL register, mount and
 serve the `new`, `import`, `keys`, `private`, `sign` and `move` paths
 with the same request fields and response data as before this change,
-except the `move` refusals and the inconsistent Ed25519 import refusal
-that the `key-management` spec defines.
+except the `move` refusals, the inconsistent Ed25519 import refusal, the
+reserved metadata field refusal and the removal of `private_key` from
+public reads that the `key-management` spec defines.
 
 #### Scenario: Key lifecycle on each version
 - **GIVEN** the plugin is registered and mounted on Vault 1.18.0 or Vault 2.2.3

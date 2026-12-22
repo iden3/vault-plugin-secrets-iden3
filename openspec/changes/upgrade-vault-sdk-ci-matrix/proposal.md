@@ -38,6 +38,11 @@ versions it supports, and CI tests against only one old Vault (1.18.0).
 - Fix a pre-existing import gap. **BREAKING**: `import` of an `ed25519` key
   whose public half does not match its seed now fails; before, it stored
   the key and reported the wrong `public_key`.
+- Fix a pre-existing leak: a client could store `private_key` as metadata
+  through `keys`, and public `keys` reads then returned it. **BREAKING**:
+  metadata writes (`keys`, and the extra fields of `new` and `import`) now
+  fail when they use a reserved name (`private_key`, `public_key`,
+  `key_type`), and public reads drop any stored `private_key` metadata.
 - Fix a pre-existing race: concurrent requests that change the same key
   (`move`, `new`, `import`, `keys` write and delete) could overwrite or
   delete a key another request had just stored. Mutating requests now run
@@ -76,14 +81,16 @@ versions it supports, and CI tests against only one old Vault (1.18.0).
   example uses the
   `bjjkeys` mount like the rest of the examples (it used `bjjsecret4`).
 - Release binaries (goreleaser in `build.yml`) are built with Go 1.27.5.
-  **BREAKING** for macOS: they need macOS 13 or later (Go 1.27 dropped
-  macOS 11 and 12; v0.0.9 was built with Go 1.24.6).
+  **BREAKING** for macOS: they need macOS 13 or later (Go 1.25 dropped
+  macOS 11 and Go 1.27 dropped macOS 12; v0.0.9 was built with Go 1.24.6).
 - Plugin source: `handlers.go` (handlers become `*backend` methods, `move`
   destination checks, per-key locks, the seed check in
-  `normalizeEd25519Key`) and `factory.go` (registers the
+  `normalizeEd25519Key`, reserved metadata fields and the public-read
+  filter) and `factory.go` (registers the
   methods and creates the lock table; `backendHelp` no longer claims the
   plugin never sees unencrypted key material).
 - Tests: a new integration test for the `import` path, which no test
   covered before, so both CI Vault versions exercise every documented path;
   regression tests for the `move` destination checks; concurrency unit
-  tests for per-key locking; a unit test for the Ed25519 import check.
+  tests for per-key locking; a unit test for the Ed25519 import check;
+  unit tests for reserved metadata fields and the public-read filter.

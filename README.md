@@ -7,6 +7,50 @@ Support for the following key types:
   * ethereum
   * ed25519
 
+## Compatibility
+
+* Vault: 1.18.0 is the lowest supported version. CI runs the integration
+  tests against Vault 1.18.0 and 2.2.3 (see the version matrix in
+  `.github/workflows/integration_tests.yml`).
+* Go: building from source needs Go 1.26 or later. CI and releases use
+  Go 1.27.5.
+* macOS: the macOS release binaries need macOS 13 Ventura or later.
+
+## Breaking changes
+
+### Since v0.0.9
+
+* `move` refuses a destination that is the same key as the source:
+  `vault write bjjkeys/move/key2 dest=bjjkeys/keys/key2` fails with
+  `destination key is the same as the source key`. Before, it reported
+  success and deleted the key.
+* `move` refuses a destination that already holds a different key:
+  `vault write bjjkeys/move/key1 dest=bjjkeys/keys/key2` fails with
+  `key already exists`, and both keys stay as they were. Before, it
+  overwrote key2. If the destination holds exactly the same entry as the
+  source (a retry after a move whose source delete failed), the move
+  completes: the source is deleted and the request succeeds.
+* `move` refuses a destination key that is empty or not canonical (a
+  leading or trailing `/`, `//`, or a `.` or `..` segment):
+  `vault write bjjkeys/move/key2 dest=bjjkeys/keys/old_keys/` fails with
+  `destination key must be a non-empty path with no empty, '.' or '..'
+  segments`. Before, the key was stored under a path that clients could
+  not read back.
+* `import` of an `ed25519` key whose last 32 bytes are not the public key
+  of its seed fails with `key check failed: ed25519 public key half does
+  not match the private key seed`. Before, the key was stored and reported
+  the wrong `public_key`.
+* Metadata cannot use the reserved names `private_key`, `public_key` and
+  `key_type`: `vault write bjjkeys/keys/key2 private_key=...` fails with
+  `"private_key" is reserved and cannot be used as metadata`. The same
+  applies to extra fields of `new` (`private_key`, `public_key`) and
+  `import` (`public_key`).
+* A public read (`vault read bjjkeys/keys/<path>`) no longer returns a
+  `private_key` that was stored as metadata by an earlier release. Read
+  `bjjkeys/private/<path>` for the private key.
+* Building from source needs Go 1.26 or later.
+* The macOS release binaries need macOS 13 Ventura or later.
+
 ## Build plugin
 
 ```shell
@@ -95,5 +139,5 @@ vault kv put bjjkeys/import/key5 \
   extra_field=value1
 
 # Delete key
-vault delete bjjsecret4/keys/old_keys/key3
+vault delete bjjkeys/keys/old_keys/key3
 ```

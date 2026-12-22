@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/hashicorp/vault/sdk/framework"
+	"github.com/hashicorp/vault/sdk/helper/locksutil"
 	"github.com/hashicorp/vault/sdk/logical"
 )
 
@@ -31,7 +32,7 @@ func Factory(ctx context.Context,
 	supportedTypes := strings.Join([]string{keyTypeBJJStr,
 		keyTypeEthereumStr, keyTypeEd25519Str}, ", ")
 
-	b := &backend{}
+	b := &backend{locks: locksutil.CreateLocks()}
 
 	backend := &framework.Backend{
 		BackendType: logical.TypeLogical,
@@ -65,11 +66,11 @@ func Factory(ctx context.Context,
 
 				Operations: map[logical.Operation]framework.OperationHandler{
 					logical.ReadOperation: &framework.PathOperation{
-						Callback: handleSign,
+						Callback: b.handleSign,
 					},
 				},
 
-				ExistenceCheck: handleExistenceCheck,
+				ExistenceCheck: b.handleExistenceCheck,
 
 				HelpSynopsis:    "Sign payload with a private key",
 				HelpDescription: "",
@@ -88,13 +89,13 @@ func Factory(ctx context.Context,
 				},
 				Operations: map[logical.Operation]framework.OperationHandler{
 					logical.CreateOperation: &framework.PathOperation{
-						Callback: handleMove,
+						Callback: b.handleMove,
 					},
 					logical.UpdateOperation: &framework.PathOperation{
-						Callback: handleMove,
+						Callback: b.handleMove,
 					},
 				},
-				ExistenceCheck:  handleExistenceCheck,
+				ExistenceCheck:  b.handleExistenceCheck,
 				HelpSynopsis:    "Move to other path",
 				HelpDescription: "",
 			},
@@ -118,14 +119,14 @@ func Factory(ctx context.Context,
 
 				Operations: map[logical.Operation]framework.OperationHandler{
 					logical.CreateOperation: &framework.PathOperation{
-						Callback: handleNewRandomKey,
+						Callback: b.handleNewRandomKey,
 					},
 					logical.UpdateOperation: &framework.PathOperation{
-						Callback: handleNewRandomKey,
+						Callback: b.handleNewRandomKey,
 					},
 				},
 
-				ExistenceCheck: handleExistenceCheck,
+				ExistenceCheck: b.handleExistenceCheck,
 
 				HelpSynopsis:    "Create a new random key",
 				HelpDescription: "",
@@ -155,14 +156,14 @@ func Factory(ctx context.Context,
 
 				Operations: map[logical.Operation]framework.OperationHandler{
 					logical.CreateOperation: &framework.PathOperation{
-						Callback: handleImport,
+						Callback: b.handleImport,
 					},
 					logical.UpdateOperation: &framework.PathOperation{
-						Callback: handleImport,
+						Callback: b.handleImport,
 					},
 				},
 
-				ExistenceCheck: handleExistenceCheck,
+				ExistenceCheck: b.handleExistenceCheck,
 
 				HelpSynopsis:    "Import private key",
 				HelpDescription: "",
@@ -179,23 +180,23 @@ func Factory(ctx context.Context,
 
 				Operations: map[logical.Operation]framework.OperationHandler{
 					logical.ReadOperation: &framework.PathOperation{
-						Callback: getReadHandler(false),
+						Callback: b.getReadHandler(false),
 					},
 					logical.CreateOperation: &framework.PathOperation{
-						Callback: handleWrite,
+						Callback: b.handleWrite,
 					},
 					logical.UpdateOperation: &framework.PathOperation{
-						Callback: handleWrite,
+						Callback: b.handleWrite,
 					},
 					logical.DeleteOperation: &framework.PathOperation{
-						Callback: handleDelete,
+						Callback: b.handleDelete,
 					},
 					logical.ListOperation: &framework.PathOperation{
-						Callback: handleList,
+						Callback: b.handleList,
 					},
 				},
 
-				ExistenceCheck: handleExistenceCheck,
+				ExistenceCheck: b.handleExistenceCheck,
 
 				HelpSynopsis:    strings.TrimSpace(backendHelpSynopsis),
 				HelpDescription: strings.TrimSpace(backendHelpDescription),
@@ -212,11 +213,11 @@ func Factory(ctx context.Context,
 
 				Operations: map[logical.Operation]framework.OperationHandler{
 					logical.ReadOperation: &framework.PathOperation{
-						Callback: getReadHandler(true),
+						Callback: b.getReadHandler(true),
 					},
 				},
 
-				ExistenceCheck: handleExistenceCheck,
+				ExistenceCheck: b.handleExistenceCheck,
 
 				HelpSynopsis:    strings.TrimSpace(backendHelpSynopsis),
 				HelpDescription: strings.TrimSpace(backendHelpDescription),
@@ -225,7 +226,7 @@ func Factory(ctx context.Context,
 		Secrets: []*framework.Secret{
 			{
 				Type:  "kv",
-				Renew: getReadHandler(false),
+				Renew: b.getReadHandler(false),
 				Revoke: func(ctx context.Context, req *logical.Request,
 					data *framework.FieldData) (*logical.Response, error) {
 					// This is a no-op
@@ -245,10 +246,11 @@ func Factory(ctx context.Context,
 }
 
 const backendHelp = `
-The backend handle operations on BabyJubJub, Ethereum & Ed25519 keys.
-The keys are encrypted/decrypted by Vault: they are never stored
-unencrypted in the backend and the backend never has an opportunity to
-see the unencrypted value.
+The backend handles operations on BabyJubJub, Ethereum & Ed25519 keys.
+Vault encrypts every entry the backend stores, so keys are never written
+to the storage backend unencrypted. The plugin itself handles the
+plaintext private keys while it generates, imports, signs with and
+returns them.
 `
 
 const backendHelpSynopsis = `

@@ -251,7 +251,7 @@ commit messages. Per the user's decision, README.md gets a
 with "Since v0.0.9". It lists each `move` refusal with an example request
 and the error (and that a byte-identical destination completes a move),
 the inconsistent Ed25519 import refusal, the reserved metadata field
-refusal, the Go 1.26 minimum to build from source, and that macOS release binaries need macOS 13 or later. The next
+refusal, the removal of stored `private_key` metadata from public reads, the Go 1.26 minimum to build from source, and that macOS release binaries need macOS 13 or later. The next
 release tag is the user's choice, so the heading names the base version,
 not the new one.
 

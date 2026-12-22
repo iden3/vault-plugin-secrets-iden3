@@ -152,11 +152,12 @@ after this request read its state.
 README.md SHALL have a section that lists every behavior change since
 release v0.0.9 that can break an existing client or build: each `move`
 refusal above, the inconsistent Ed25519 import refusal, the reserved
-metadata field refusal, the Go 1.26
-minimum to build from source, and the macOS 13 minimum for release
-binaries.
+metadata field refusal, the removal of stored `private_key` metadata from
+public `keys` reads, the Go 1.26 minimum to build from source, and the
+macOS 13 minimum for release binaries.
 
 #### Scenario: Reader upgrades from v0.0.9
 - **WHEN** a reader opens the breaking-changes section of README.md
 - **THEN** it lists the same-key, occupied-destination and non-canonical-destination `move` refusals, the inconsistent Ed25519 import refusal and the reserved metadata field refusal, each with an example request
+- **AND** it states that public `keys` reads no longer return a `private_key` stored as metadata
 - **AND** it states that building from source needs Go 1.26 or later and that macOS release binaries need macOS 13 or later

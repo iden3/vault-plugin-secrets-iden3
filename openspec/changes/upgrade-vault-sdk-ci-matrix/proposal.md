@@ -60,9 +60,9 @@ versions it supports, and CI tests against only one old Vault (1.18.0).
 
 - `key-management`: how the plugin creates, imports, stores, moves and
   deletes keys, and which requests it refuses. This change adds the `move`
-  destination rules, the Ed25519 import check, per-key serialization of
-  mutating requests and the
-  README breaking-changes list.
+  destination rules, the Ed25519 import check, the reserved metadata
+  fields, the public-read `private_key` filter, per-key serialization of
+  mutating requests and the README breaking-changes list.
 
 ### Modified Capabilities
 

@@ -39,19 +39,20 @@ request. A failure against either version SHALL fail the CI run.
 ### Requirement: Plugin behavior is the same on every supported Vault
 On every supported Vault version, the plugin SHALL register, mount and
 serve the `new`, `import`, `keys`, `private`, `sign` and `move` paths
-with the same request fields and response data as before this change.
+with the same request fields and response data as before this change,
+except the `move` refusals that the `key-management` spec defines.
 
 #### Scenario: Key lifecycle on each version
 - **GIVEN** the plugin is registered and mounted on Vault 1.18.0 or Vault 2.2.3
-- **WHEN** a client creates a key, reads it, signs data with it, moves it and deletes it
+- **WHEN** a client creates a key, reads it, signs data with it, moves it to a different key and deletes it
 - **THEN** every call succeeds and returns the same fields as on the previous release
 
 #### Scenario: Import on each version
 - **GIVEN** the plugin is registered and mounted on Vault 1.18.0 or Vault 2.2.3
 - **WHEN** a client imports a known private key of type `babyjubjub`, `ethereum` or `ed25519` through `import`, then reads it through `keys` and `private`
-- **THEN** `key_type` matches the imported type
-- **AND** `private_key` equals the imported key in lowercase hex
-- **AND** `public_key` equals the public key derived from that private key
+- **THEN** both responses have `key_type` equal to the imported type and `public_key` equal to the public key derived from that private key
+- **AND** the `private` response has `private_key` equal to the imported key in lowercase hex
+- **AND** the `keys` response has no `private_key` field
 
 ### Requirement: Supported build toolchain
 The plugin SHALL build from source with Go 1.26.0 or later. CI build,

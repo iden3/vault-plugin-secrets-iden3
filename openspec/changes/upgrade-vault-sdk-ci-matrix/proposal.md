@@ -27,10 +27,16 @@ versions it supports, and CI tests against only one old Vault (1.18.0).
   needed in plugin code.
 - Add an integration test for the `import` path, so the tests on both Vault
   versions cover every path the README documents.
-- Fix a pre-existing bug: a `move` whose destination is the same key as
-  its source wrote the entry and then deleted it, so the key was lost while
-  the request reported success. Such a move now fails with an error
-  response and leaves the key unchanged.
+- Fix pre-existing `move` bugs that lose keys while the request reports
+  success. **BREAKING**: `move` now fails with an error response, and
+  changes nothing, when the destination is the same key as the source,
+  already holds a key ("key already exists"), or is not a canonical key
+  (empty, a leading or trailing `/`, `//`, or a `.` or `..` segment).
+- Fix a pre-existing race: concurrent requests that change the same key
+  (`move`, `new`, `import`, `keys` write and delete) could overwrite or
+  delete a key another request had just stored. Mutating requests now run
+  one at a time per key.
+- List every breaking change since v0.0.9 in a new README section.
 - No other change to the plugin's paths, request fields or responses.
 
 ## Capabilities
@@ -42,8 +48,9 @@ versions it supports, and CI tests against only one old Vault (1.18.0).
   dependency constraints that come with it.
 
 - `key-management`: how the plugin creates, imports, stores, moves and
-  deletes keys, and which requests it refuses. This change adds only the
-  same-key `move` rule.
+  deletes keys, and which requests it refuses. This change adds the `move`
+  destination rules, per-key serialization of mutating requests and the
+  README breaking-changes list.
 
 ### Modified Capabilities
 
@@ -58,11 +65,15 @@ versions it supports, and CI tests against only one old Vault (1.18.0).
   version matrix, cache key and restore key, `-count=1` on the integration
   `go test` commands, and fixes for the shellcheck findings `actionlint`
   reports in its `run:` steps.
-- `README.md`: new compatibility section; the delete example uses the
+- `README.md`: new compatibility and breaking-changes sections; the delete
+  example uses the
   `bjjkeys` mount like the rest of the examples (it used `bjjsecret4`).
 - Release binaries (goreleaser in `build.yml`) are built with Go 1.27.5.
-- Plugin source: `handlers.go` (`handleMove`) only, for the same-key move
-  fix. No other plugin code changes.
+- Plugin source: `handlers.go` (handlers become `*backend` methods, `move`
+  destination checks, per-key locks) and `factory.go` (registers the
+  methods and creates the lock table; `backendHelp` no longer claims the
+  plugin never sees unencrypted key material).
 - Tests: a new integration test for the `import` path, which no test
   covered before, so both CI Vault versions exercise every documented path;
-  a regression test for the same-key move.
+  regression tests for the `move` destination checks; a concurrency unit
+  test for per-key locking.

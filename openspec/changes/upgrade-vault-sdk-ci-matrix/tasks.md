@@ -9,22 +9,27 @@
 
 ## 2. Integration tests
 
-- [ ] 2.1 Add an integration test in the root package that imports a known private key of each type (`babyjubjub`, `ethereum`, `ed25519`) through `<mount>/import/<path>`, reads it through `keys` and `private`, and checks `key_type`, `private_key` and a `public_key` derived locally from the same key; verify it passes against the local Vault dev server and skips when `VAULT_ADDR` is unset
+- [ ] 2.1 Add an integration test in the root package that imports a known private key of each type (`babyjubjub`, `ethereum`, `ed25519`) through `<mount>/import/<path>`, reads it through `keys` and `private`, and compares the two response maps separately: both have `key_type` and a `public_key` derived locally from the same key, only `private` has `private_key` (lowercase hex), and `keys` has no `private_key`; verify it passes against the local Vault dev server and skips when `VAULT_ADDR` is unset
 
-- [ ] 2.2 Make `handleMove` return an error response, before any write, when the destination resolves to the source key; add a unit test with in-memory storage that fails on the old code (key deleted) and passes on the new code (error response, key still readable); verify `go test -race ./...` passes
-- [ ] 2.3 Add an integration test case that moves a key to itself and checks the error and that the key is still readable, and keeps the existing move-to-another-key case; verify it passes against the local Vault dev server
+- [ ] 2.2 Turn the handlers into methods on `*backend`, add a `locksutil.CreateLocks()` lock table to `backend`, and register `b.handleX` in `Factory`, with no behavior change yet; verify `go build ./...`, `go vet ./...` and the existing tests pass
+- [ ] 2.3 Write table-driven unit tests first: in-memory storage (`logical.TestBackendConfig`), requests with `MountPoint` set so the prefix check passes, and `move` cases for the same key, an occupied destination, and the destinations `keys/` (empty), `keys/old_keys/`, `keys//key2`, `keys/./key2`, `keys/../key2`, plus a free destination that must succeed; for each refused case assert `resp.IsError()` with a nil Go error and byte-identical source and destination entries afterwards; verify the refused cases fail on the unchanged `handleMove`
+- [ ] 2.4 Add the three checks to `handleMove` (canonical destination, destination differs from source, destination empty; "key already exists" for the last), all before any write; verify the 2.3 tests pass and `go test -race ./...` passes
+- [ ] 2.5 Write a concurrency unit test on in-memory storage: goroutines that move one key to distinct free destinations, and goroutines that move distinct keys to one destination; check exactly one destination holds the moved key and no key is overwritten; verify it fails without locks, then take the per-key write lock in `new`, `import`, `keys` write and delete, and both keys via `locksutil.LocksForKeys` in `move`, from first read to last write, and verify it passes under `go test -race ./...`
+- [ ] 2.6 Add integration test cases for a same-key move, a move onto an existing key and a move to `<mount>/keys/old_keys/`, each checking the error response and unchanged `key_type` and `public_key`, and keep the existing move-to-a-free-key case; rebuild the plugin, register its new SHA-256 and run `vault plugin reload` on the local dev server first, then verify the case passes there
 
 ## 3. CI workflows
 
 - [ ] 3.1 In `.github/workflows/build.yml`, set `setup-go` `go-version` to `"1.27.5"`; verify `actionlint .github/workflows/build.yml` exits 0
 - [ ] 3.2 In `.github/workflows/integration_tests.yml`, set the container image to `golang:1.27.5`, add `strategy.fail-fast: false` and `matrix.vault: ["1.18.0", "2.2.3"]` with a comment that README.md and the `vault-compatibility` spec name the same versions, set the service image to `hashicorp/vault:${{ matrix.vault }}`, put `go1.27.5` in both the cache `key` and `restore-keys`, and add `-count=1` to both `go test` commands; verify the diff shows each of these
 - [ ] 3.3 Fix the shellcheck findings `actionlint` reports in `integration_tests.yml` (quote `$GITHUB_WORKSPACE`, `${VAULT_ADDR}` and `${VAULT_IDEN3_PATH}`; replace the backtick `export PLUGIN_SHA256=...` with a separate `$(...)` assignment); verify bare `actionlint` exits 0 for all workflows
-- [ ] 3.4 Run the integration workflow steps locally against Vault 2.2.x (plugin register and mount via the same `curl` calls, then both `go test -count=1` commands); verify all tests pass
+- [ ] 3.4 Run the integration workflow steps locally against a fresh Vault 2.2.x dev server (plugin register and mount via the same `curl` calls, then both `go test -count=1` commands); verify all tests pass
 
 ## 4. Documentation
 
 - [ ] 4.1 Add a `## Compatibility` section to README.md: lowest supported Vault 1.18.0, CI-tested versions 1.18.0 and 2.2.3, Go 1.26 or later to build, and a pointer to `.github/workflows/integration_tests.yml`; verify the versions match the workflow matrix
 - [ ] 4.2 Fix the README delete example to use the `bjjkeys` mount (`vault delete bjjkeys/keys/old_keys/key3`), so it deletes the key the move example created; verify no `bjjsecret4` remains in README.md
+- [ ] 4.3 Add a `## Breaking changes` section to README.md with a "Since v0.0.9" list: the three `move` refusals, each with an example request and its error, and the Go 1.26 minimum to build from source; verify each entry matches a `key-management` or `vault-compatibility` requirement
+- [ ] 4.4 Correct `backendHelp` in `factory.go`: Vault encrypts the stored entries, but the plugin handles plaintext private keys while it generates, imports, signs and returns them; verify `vault path-help` on the local mount shows the new text
 
 ## 5. Integration check
 

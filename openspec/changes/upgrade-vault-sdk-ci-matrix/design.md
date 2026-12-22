@@ -31,10 +31,11 @@ See proposal.md for the motivation. Facts found before writing this design:
 
 **Non-Goals:**
 
-- New unit tests beyond the one `import` integration test.
+- New tests beyond the `import` integration test, the `move` destination
+  regression tests and the concurrency unit test.
 
-- Changes to plugin code, paths or storage format, other than the
-  same-key `move` fix.
+- Changes to plugin code, paths or storage format, other than the `move`
+  destination checks and per-key locking of mutating handlers.
 - Testing every Vault minor version between 1.18.0 and 2.2.3.
 - Upgrading GitHub Actions (`actions/checkout`, `setup-go`, `cache`,
   `goreleaser-action`) or the `ubuntu-22.04` runner.
@@ -112,23 +113,76 @@ workflow edit and fix what it reports, so this change quotes those
 variables and replaces the backticks with a separate assignment and
 `$(...)`. The requests that the steps send do not change.
 
-### Refuse a move to the same key
+### Validate the move destination before any write
 
-`handleMove` strips the `<mount>/keys/` prefix from `dest` and then writes
-the entry at the destination and deletes the source. When both are the
-same storage key, the delete removes the entry it just wrote. The fix
-compares the two keys after the prefix strip, with `path.Clean` on both
-for the comparison only (so `key2` and `./key2` match), and returns
-`logical.ErrorResponse` before any write. An error response, not a Go
-error, because this is a client mistake (HTTP 400), and it matches how
-`new` and `import` refuse an existing key. Alternative: treat it as a
-no-op success. Rejected: a client that asked to move a key and got
-success would assume the source path is now free.
+`handleMove` strips the `<mount>/keys/` prefix from `dest`, writes the
+entry at the destination and deletes the source, with no other checks.
+That loses a key in three ways: a move to the same key (the delete removes
+the entry just written), a move onto an existing key (its material is
+overwritten), and a non-canonical destination (`old_keys/` or `/key2` is
+stored literally, where clients cannot address it, or aliases the source
+on a path-normalizing storage backend).
 
-A unit test calls the backend's `move` path through `logical.TestBackendConfig`
-and in-memory storage, so it runs in `go test ./...` without a Vault server
-and fails on the old code. The integration test covers the same case on
-both Vault versions.
+After the prefix strip and before any write, `handleMove` checks, in order:
+
+1. The destination key is canonical: non-empty, `path.Clean(dest) == dest`,
+   no leading `/`, and no `..` segment. `path.Clean` already rejects `//`,
+   `.` segments and a trailing `/` this way.
+2. The destination differs from the source key (plain string compare; the
+   source comes from the route and is already canonical).
+3. No entry exists at the destination (`Storage.Get`).
+
+Each failure returns `logical.ErrorResponse` (HTTP 400), the same kind of
+refusal `new` and `import` use for an existing key; check 3 uses their
+text, "key already exists". Check 3 alone would also refuse a same-key
+move, but check 2 keeps that case explicit and independent of storage.
+Alternatives: normalize the destination silently (rejected by the user:
+the plugin would store a different key than the client sent), or treat a
+same-key move as a no-op success (rejected: the client would assume the
+source path is now free).
+
+Unit tests call the backend's `move` path with `logical.TestBackendConfig`,
+in-memory storage and a request whose `MountPoint` is set, so they run in
+`go test ./...` without a Vault server and fail on the old code. The
+integration tests cover the same cases on both Vault versions.
+
+### Serialize mutations per key with striped locks
+
+The checks above read storage and then write it, and Vault runs plugin
+requests in parallel, so two requests can pass the same check. The
+backend gets a lock table from `locksutil.CreateLocks()` (256 striped
+`sync.RWMutex`, keyed by a hash of the storage key). Every mutating
+handler takes the write lock for its key from the first storage read to
+the last write: `new`, `import`, `keys` write and delete, and `move`,
+which takes the locks for both source and destination with
+`locksutil.LocksForKeys` (deduplicated and always in table order, so two
+moves in opposite directions cannot deadlock). Reads (`keys` read,
+`private`, `sign`) and the existence check stay unlocked: they change
+nothing, and a read during a move sees either the old or the new state.
+
+The handlers are package functions today, with no access to backend
+state. They become methods on `*backend`, which holds the lock table, and
+`Factory` registers `b.handleX` instead of `handleX`. Behavior of each
+handler is otherwise unchanged. Alternatives: a single global mutex
+(rejected: serializes unrelated keys for no reason), or Vault storage
+transactions (rejected: not every storage backend supports them through
+the plugin `logical.Storage` interface).
+
+A unit test starts many goroutines that move one key to distinct free
+destinations, and many that move distinct keys to one destination, on
+in-memory storage, and checks the scenario outcomes. Without the locks
+it fails (several destinations hold the key, or one key is overwritten);
+it runs under `go test -race`.
+
+### Breaking changes section in README
+
+The repo has no CHANGELOG file; goreleaser builds release notes from
+commit messages. Per the user's decision, README.md gets a
+`## Breaking changes` section, with one subsection per release, starting
+with "Since v0.0.9". It lists each `move` refusal with an example request
+and the error, and the Go 1.26 minimum to build from source. The next
+release tag is the user's choice, so the heading names the base version,
+not the new one.
 
 ### README compatibility section
 

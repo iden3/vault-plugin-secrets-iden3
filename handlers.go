@@ -1,6 +1,7 @@
 package vault_plugin_secrets_bjj
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -10,11 +11,13 @@ import (
 	"fmt"
 	"math/big"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/hashicorp/vault/sdk/framework"
 	"github.com/hashicorp/vault/sdk/helper/jsonutil"
+	"github.com/hashicorp/vault/sdk/helper/locksutil"
 	"github.com/hashicorp/vault/sdk/helper/wrapping"
 	"github.com/hashicorp/vault/sdk/logical"
 	"github.com/iden3/go-iden3-crypto/babyjub"
@@ -24,9 +27,12 @@ import (
 
 type backend struct {
 	*framework.Backend
+
+	// locks serialize requests that change the same storage key.
+	locks locksutil.StandardLockArray
 }
 
-func handleMove(ctx context.Context, req *logical.Request,
+func (b *backend) handleMove(ctx context.Context, req *logical.Request,
 	data *framework.FieldData) (*logical.Response, error) {
 
 	key := data.Get(dataKeyPath).(string)
@@ -42,6 +48,20 @@ func handleMove(ctx context.Context, req *logical.Request,
 
 	destKey = strings.TrimPrefix(destKey, wantPrefix)
 
+	if !isCanonicalKey(destKey) {
+		return logical.ErrorResponse(
+			"destination key must be a non-empty path with no empty, " +
+				"'.' or '..' segments"), nil
+	}
+	// Checked before the destination lookup: for the same key that lookup
+	// finds the source's own bytes and would take the retry branch below.
+	if destKey == key {
+		return logical.ErrorResponse(
+			"destination key is the same as the source key"), nil
+	}
+
+	defer b.lockKeys(key, destKey)()
+
 	// Read the path
 	out, err := req.Storage.Get(ctx, key)
 	if err != nil {
@@ -53,13 +73,25 @@ func handleMove(ctx context.Context, req *logical.Request,
 		return nil, nil
 	}
 
-	err = req.Storage.Put(ctx, &logical.StorageEntry{
-		Key:      destKey,
-		Value:    out.Value,
-		SealWrap: out.SealWrap,
-	})
+	destOut, err := req.Storage.Get(ctx, destKey)
 	if err != nil {
-		return nil, fmt.Errorf("write failed: %v", err)
+		return nil, fmt.Errorf("destination read failed: %v", err)
+	}
+	switch {
+	case destOut == nil:
+		err = req.Storage.Put(ctx, &logical.StorageEntry{
+			Key:      destKey,
+			Value:    out.Value,
+			SealWrap: out.SealWrap,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("write failed: %v", err)
+		}
+	case bytes.Equal(destOut.Value, out.Value):
+		// A previous move wrote the destination but failed to delete the
+		// source; finish it instead of refusing the retry.
+	default:
+		return logical.ErrorResponse("key already exists"), nil
 	}
 
 	err = req.Storage.Delete(ctx, key)
@@ -70,7 +102,49 @@ func handleMove(ctx context.Context, req *logical.Request,
 	return nil, nil
 }
 
-func handleExistenceCheck(ctx context.Context, req *logical.Request,
+// lockKeys takes the write locks for keys, in lock-table order so that
+// requests locking overlapping keys cannot deadlock, and returns the unlock.
+func (b *backend) lockKeys(keys ...string) func() {
+	locks := b.locks.LocksForKeys(keys)
+	for _, l := range locks {
+		l.Lock()
+	}
+	return func() {
+		for _, l := range slices.Backward(locks) {
+			l.Unlock()
+		}
+	}
+}
+
+// reservedMetadataField returns the first field of data that would collide
+// with a field the read handlers add, skipping the request's own parameters.
+func reservedMetadataField(data map[string]any,
+	params ...string) (string, bool) {
+
+	for _, name := range []string{dataKeyPrivateKey, dataKeyPublicKey,
+		dataKeyType} {
+		if slices.Contains(params, name) {
+			continue
+		}
+		if _, found := data[name]; found {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+// isCanonicalKey reports whether key is a relative storage key that clients
+// can address as written: no empty, "." or ".." segments.
+func isCanonicalKey(key string) bool {
+	for segment := range strings.SplitSeq(key, "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+func (b *backend) handleExistenceCheck(ctx context.Context, req *logical.Request,
 	data *framework.FieldData) (bool, error) {
 	key := data.Get("path").(string)
 
@@ -82,13 +156,20 @@ func handleExistenceCheck(ctx context.Context, req *logical.Request,
 	return out != nil, nil
 }
 
-func handleNewRandomKey(ctx context.Context, req *logical.Request,
+func (b *backend) handleNewRandomKey(ctx context.Context, req *logical.Request,
 	data *framework.FieldData) (*logical.Response, error) {
 
 	keyPath := data.Get(dataKeyPath).(string)
 	if keyPath == "" {
 		return nil, errors.New("key path is empty")
 	}
+
+	if name, found := reservedMetadataField(req.Data, dataKeyType); found {
+		return logical.ErrorResponse(
+			fmt.Sprintf("%q is reserved and cannot be used as metadata", name)), nil
+	}
+
+	defer b.lockKeys(keyPath)()
 
 	// Read the path
 	out, err := req.Storage.Get(ctx, keyPath)
@@ -146,13 +227,20 @@ func handleNewRandomKey(ctx context.Context, req *logical.Request,
 	return nil, nil
 }
 
-func handleImport(ctx context.Context, req *logical.Request,
+func (b *backend) handleImport(ctx context.Context, req *logical.Request,
 	data *framework.FieldData) (*logical.Response, error) {
 
 	keyPath := data.Get(dataKeyPath).(string)
 	if keyPath == "" {
 		return nil, errors.New("key path is empty")
 	}
+
+	if name, found := reservedMetadataField(req.Data, dataKeyType, dataKeyPrivateKey); found {
+		return logical.ErrorResponse(
+			fmt.Sprintf("%q is reserved and cannot be used as metadata", name)), nil
+	}
+
+	defer b.lockKeys(keyPath)()
 
 	// Read the path
 	out, err := req.Storage.Get(ctx, keyPath)
@@ -216,7 +304,7 @@ func handleImport(ctx context.Context, req *logical.Request,
 	return nil, nil
 }
 
-func handleSign(ctx context.Context, req *logical.Request,
+func (b *backend) handleSign(ctx context.Context, req *logical.Request,
 	data *framework.FieldData) (*logical.Response, error) {
 
 	key := data.Get(dataKeyPath).(string)
@@ -270,7 +358,7 @@ func handleSign(ctx context.Context, req *logical.Request,
 	return resp, nil
 }
 
-func getReadHandler(showPrivate bool) framework.OperationFunc {
+func (b *backend) getReadHandler(showPrivate bool) framework.OperationFunc {
 	return func(ctx context.Context, req *logical.Request,
 		data *framework.FieldData) (*logical.Response, error) {
 
@@ -302,6 +390,10 @@ func getReadHandler(showPrivate bool) framework.OperationFunc {
 		outData, ok := rawData[extraData].(map[string]interface{})
 		if !ok {
 			outData = make(map[string]interface{})
+		}
+		// Entries from earlier releases may hold private_key as metadata.
+		if !showPrivate {
+			delete(outData, dataKeyPrivateKey)
 		}
 
 		switch keyTp {
@@ -339,12 +431,19 @@ func getReadHandler(showPrivate bool) framework.OperationFunc {
 	}
 }
 
-func handleWrite(ctx context.Context, req *logical.Request,
+func (b *backend) handleWrite(ctx context.Context, req *logical.Request,
 	data *framework.FieldData) (*logical.Response, error) {
 	key := data.Get("path").(string)
 	if key == "" {
 		return logical.ErrorResponse("missing path"), nil
 	}
+
+	if name, found := reservedMetadataField(req.Data); found {
+		return logical.ErrorResponse(
+			fmt.Sprintf("%q is reserved and cannot be used as metadata", name)), nil
+	}
+
+	defer b.lockKeys(key)()
 
 	out, err := req.Storage.Get(ctx, key)
 	if err != nil {
@@ -381,12 +480,14 @@ func handleWrite(ctx context.Context, req *logical.Request,
 	return nil, nil
 }
 
-func handleDelete(ctx context.Context, req *logical.Request,
+func (b *backend) handleDelete(ctx context.Context, req *logical.Request,
 	data *framework.FieldData) (*logical.Response, error) {
 
 	key := data.Get("path").(string)
 
 	// Delete the key at the request path
+	defer b.lockKeys(key)()
+
 	if err := req.Storage.Delete(ctx, key); err != nil {
 		return nil, err
 	}
@@ -394,7 +495,7 @@ func handleDelete(ctx context.Context, req *logical.Request,
 	return nil, nil
 }
 
-func handleList(ctx context.Context, req *logical.Request,
+func (b *backend) handleList(ctx context.Context, req *logical.Request,
 	data *framework.FieldData) (*logical.Response, error) {
 
 	// Right now we only handle directories, so ensure it ends with /; however,
@@ -667,6 +768,12 @@ func normalizeEd25519Key(keyHex string) (string, error) {
 	key, err := decodeEd25519PrivKey(keyHex)
 	if err != nil {
 		return "", err
+	}
+	// The last 32 bytes are the public key; Public() returns them as stored,
+	// so a mismatch would be reported as the key's public key.
+	if !bytes.Equal(key, ed25519.NewKeyFromSeed(key.Seed())) {
+		return "", errors.New(
+			"ed25519 public key half does not match the private key seed")
 	}
 	return hex.EncodeToString(key), nil
 }
